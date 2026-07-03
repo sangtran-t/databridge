@@ -1,0 +1,29 @@
+# Binaries
+/bin/
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Data files/folders
+/data/
+*.csv
+*.log
+
+# OS metadata
+.DS_Store
+
+# IDE and Editor configurations
+.idea/
+.vscode/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Go specific
+/vendor/
+*.test
+*.out

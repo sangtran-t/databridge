@@ -1,0 +1,422 @@
+basePath: /
+definitions:
+  docs.CreateTransactionRequest:
+    description: Request body to create a new financial transaction.
+    properties:
+      amount:
+        example: "9839.64"
+        type: string
+      currency:
+        example: USD
+        type: string
+      metadata:
+        type: object
+      receiver_id:
+        example: M9876543210
+        type: string
+      sender_id:
+        example: C1234567890
+        type: string
+      tx_type:
+        enum:
+        - CASH_IN
+        - CASH_OUT
+        - DEBIT
+        - PAYMENT
+        - TRANSFER
+        example: PAYMENT
+        type: string
+    type: object
+  docs.DiffItem:
+    description: A transaction ID found in one store but not the other.
+    properties:
+      source:
+        enum:
+        - postgres_only
+        - es_only
+        example: postgres_only
+        type: string
+      tx_id:
+        example: 550e8400-e29b-41d4-a716-446655440000
+        type: string
+    type: object
+  docs.ErrorResponse:
+    description: Standard error response returned when a request fails.
+    properties:
+      error:
+        example: invalid transaction id
+        type: string
+    type: object
+  docs.HealthCheckResponse:
+    description: Health status of all system components.
+    properties:
+      checks:
+        type: object
+      status:
+        enum:
+        - ok
+        - degraded
+        example: ok
+        type: string
+    type: object
+  docs.MetadataResponse:
+    properties:
+      is_flagged:
+        example: false
+        type: boolean
+      is_fraud:
+        example: false
+        type: boolean
+      new_balance_receiver:
+        example: 0
+        type: number
+      new_balance_sender:
+        example: 160296.36
+        type: number
+      old_balance_receiver:
+        example: 0
+        type: number
+      old_balance_sender:
+        example: 170136
+        type: number
+      step:
+        example: 1
+        type: integer
+    type: object
+  docs.ReconciliationDiffsResponse:
+    description: List of differing transaction IDs from the most recent drift_detected
+      run.
+    properties:
+      diffs:
+        items:
+          $ref: '#/definitions/docs.DiffItem'
+        type: array
+    type: object
+  docs.ReconciliationStatusResponse:
+    description: Result of the most recent reconciliation run.
+    properties:
+      diff:
+        example: 5
+        type: integer
+      es_count:
+        example: 6362615
+        type: integer
+      last_run_at:
+        example: "2026-07-01T10:00:00Z"
+        type: string
+      next_run_in_secs:
+        example: 180
+        type: integer
+      postgres_count:
+        example: 6362620
+        type: integer
+      status:
+        enum:
+        - in_sync
+        - drift_detected
+        - running
+        - error
+        - no_runs
+        example: drift_detected
+        type: string
+    type: object
+  docs.SearchResponse:
+    description: Paginated list of transactions returned by Elasticsearch.
+    properties:
+      page:
+        example: 1
+        type: integer
+      page_size:
+        example: 20
+        type: integer
+      results:
+        items:
+          $ref: '#/definitions/docs.TransactionResponse'
+        type: array
+      took_ms:
+        example: 45
+        type: integer
+      total:
+        example: 6362620
+        type: integer
+    type: object
+  docs.TransactionResponse:
+    description: A financial transaction record stored in PostgreSQL.
+    properties:
+      amount:
+        example: "9839.64"
+        type: string
+      created_at:
+        example: "2026-07-01T10:00:00Z"
+        type: string
+      currency:
+        example: USD
+        type: string
+      id:
+        example: 550e8400-e29b-41d4-a716-446655440000
+        type: string
+      metadata:
+        $ref: '#/definitions/docs.MetadataResponse'
+      receiver_id:
+        example: M9876543210
+        type: string
+      reference_code:
+        example: TXN-550e8400
+        type: string
+      sender_id:
+        example: C1234567890
+        type: string
+      status:
+        example: completed
+        type: string
+      tx_type:
+        example: PAYMENT
+        type: string
+      updated_at:
+        example: "2026-07-01T10:00:00Z"
+        type: string
+    type: object
+host: localhost:8080
+info:
+  contact:
+    name: Sang Tran
+    url: https://github.com/sangtran-t/databridge
+  description: |-
+    Fintech Audit & Reconciliation Search API.
+
+    Provides immutable transaction audit trail, multi-condition Elasticsearch search,
+    and automatic reconciliation between PostgreSQL (source of truth) and Elasticsearch (search index).
+
+    **Pipeline**: POST /transactions → PostgreSQL + outbox → Debezium → Kafka → Indexer Worker → Elasticsearch
+  license:
+    name: MIT
+  title: Databridge API
+  version: "1.0"
+paths:
+  /api/v1/reconciliation/diffs:
+    get:
+      description: Returns sample transaction IDs that differ between PostgreSQL and
+        Elasticsearch from the most recent drift_detected reconciliation run.
+      parameters:
+      - description: Maximum number of diffs to return (default 50)
+        example: 50
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: List of differing transaction IDs
+          schema:
+            $ref: '#/definitions/docs.ReconciliationDiffsResponse'
+        "500":
+          description: Internal server error
+          schema:
+            $ref: '#/definitions/docs.ErrorResponse'
+      summary: Reconciliation diffs
+      tags:
+      - reconciliation
+  /api/v1/reconciliation/status:
+    get:
+      description: |-
+        Returns the most recent reconciliation run comparing PostgreSQL row count with Elasticsearch document count.
+        The reconciler runs automatically every 5 minutes.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Latest reconciliation run result
+          schema:
+            $ref: '#/definitions/docs.ReconciliationStatusResponse'
+        "500":
+          description: Internal server error
+          schema:
+            $ref: '#/definitions/docs.ErrorResponse'
+      summary: Reconciliation status
+      tags:
+      - reconciliation
+  /api/v1/transactions:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Atomically writes a new transaction and its outbox event to PostgreSQL in a single transaction.
+        The event is then picked up by Debezium → Kafka → Indexer → Elasticsearch.
+      parameters:
+      - description: Transaction payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/docs.CreateTransactionRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Transaction created
+          schema:
+            $ref: '#/definitions/docs.TransactionResponse'
+        "422":
+          description: Validation error
+          schema:
+            $ref: '#/definitions/docs.ErrorResponse'
+        "500":
+          description: Internal server error
+          schema:
+            $ref: '#/definitions/docs.ErrorResponse'
+      summary: Create a transaction
+      tags:
+      - transactions
+  /api/v1/transactions/{id}:
+    get:
+      description: Fetches a single transaction directly from PostgreSQL (source of
+        truth).
+      parameters:
+      - description: Transaction UUID
+        example: 550e8400-e29b-41d4-a716-446655440000
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Transaction found
+          schema:
+            $ref: '#/definitions/docs.TransactionResponse'
+        "400":
+          description: Invalid UUID
+          schema:
+            $ref: '#/definitions/docs.ErrorResponse'
+        "404":
+          description: Transaction not found
+          schema:
+            $ref: '#/definitions/docs.ErrorResponse'
+        "500":
+          description: Internal server error
+          schema:
+            $ref: '#/definitions/docs.ErrorResponse'
+      summary: Get a transaction by ID
+      tags:
+      - transactions
+  /api/v1/transactions/search:
+    get:
+      description: |-
+        Full-text and faceted search against Elasticsearch. All query parameters are optional.
+        Results are sorted by created_at DESC.
+      parameters:
+      - description: Full-text query across sender_id, receiver_id, reference_code
+        in: query
+        name: q
+        type: string
+      - description: Exact match on sender ID
+        example: C1234567890
+        in: query
+        name: sender_id
+        type: string
+      - description: Exact match on receiver ID
+        example: M9876543210
+        in: query
+        name: receiver_id
+        type: string
+      - description: Transaction type filter
+        enum:
+        - CASH_IN
+        - CASH_OUT
+        - DEBIT
+        - PAYMENT
+        - TRANSFER
+        in: query
+        name: tx_type
+        type: string
+      - description: Transaction status filter
+        enum:
+        - pending
+        - completed
+        - failed
+        - reversed
+        in: query
+        name: status
+        type: string
+      - description: Minimum transaction amount (inclusive)
+        example: 1000
+        in: query
+        name: min_amount
+        type: number
+      - description: Maximum transaction amount (inclusive)
+        example: 50000
+        in: query
+        name: max_amount
+        type: number
+      - description: Start of date range (ISO 8601)
+        example: "2026-01-01T00:00:00Z"
+        in: query
+        name: from
+        type: string
+      - description: End of date range (ISO 8601)
+        example: "2026-12-31T23:59:59Z"
+        in: query
+        name: to
+        type: string
+      - description: Filter by fraud label
+        in: query
+        name: is_fraud
+        type: boolean
+      - description: Page number (1-based, default 1)
+        example: 1
+        in: query
+        name: page
+        type: integer
+      - description: Results per page (default 20, max 100)
+        example: 20
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Search results
+          schema:
+            $ref: '#/definitions/docs.SearchResponse'
+        "400":
+          description: Invalid query parameter
+          schema:
+            $ref: '#/definitions/docs.ErrorResponse'
+        "500":
+          description: Elasticsearch error
+          schema:
+            $ref: '#/definitions/docs.ErrorResponse'
+      summary: Search transactions
+      tags:
+      - transactions
+  /health:
+    get:
+      description: |-
+        Checks connectivity to PostgreSQL and Elasticsearch, and monitors the Debezium replication slot WAL lag.
+        Returns 200 if all critical checks pass, 503 if any critical check fails.
+        Replication slot lag is informational — it does not affect the overall status.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: All checks passed
+          schema:
+            $ref: '#/definitions/docs.HealthCheckResponse'
+        "503":
+          description: One or more checks failed
+          schema:
+            $ref: '#/definitions/docs.HealthCheckResponse'
+      summary: Health check
+      tags:
+      - system
+swagger: "2.0"
+tags:
+- description: Create and retrieve financial transactions
+  name: transactions
+- description: Monitor sync state between PostgreSQL and Elasticsearch
+  name: reconciliation
+- description: Health checks and operational endpoints
+  name: system

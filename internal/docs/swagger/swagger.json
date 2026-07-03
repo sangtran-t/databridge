@@ -1,0 +1,583 @@
+{
+    "swagger": "2.0",
+    "info": {
+        "description": "Fintech Audit \u0026 Reconciliation Search API.\n\nProvides immutable transaction audit trail, multi-condition Elasticsearch search,\nand automatic reconciliation between PostgreSQL (source of truth) and Elasticsearch (search index).\n\n**Pipeline**: POST /transactions → PostgreSQL + outbox → Debezium → Kafka → Indexer Worker → Elasticsearch",
+        "title": "Databridge API",
+        "contact": {
+            "name": "Sang Tran",
+            "url": "https://github.com/sangtran-t/databridge"
+        },
+        "license": {
+            "name": "MIT"
+        },
+        "version": "1.0"
+    },
+    "host": "localhost:8080",
+    "basePath": "/",
+    "paths": {
+        "/api/v1/reconciliation/diffs": {
+            "get": {
+                "description": "Returns sample transaction IDs that differ between PostgreSQL and Elasticsearch from the most recent drift_detected reconciliation run.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reconciliation"
+                ],
+                "summary": "Reconciliation diffs",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "example": 50,
+                        "description": "Maximum number of diffs to return (default 50)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "List of differing transaction IDs",
+                        "schema": {
+                            "$ref": "#/definitions/docs.ReconciliationDiffsResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/docs.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/reconciliation/status": {
+            "get": {
+                "description": "Returns the most recent reconciliation run comparing PostgreSQL row count with Elasticsearch document count.\nThe reconciler runs automatically every 5 minutes.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "reconciliation"
+                ],
+                "summary": "Reconciliation status",
+                "responses": {
+                    "200": {
+                        "description": "Latest reconciliation run result",
+                        "schema": {
+                            "$ref": "#/definitions/docs.ReconciliationStatusResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/docs.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/transactions": {
+            "post": {
+                "description": "Atomically writes a new transaction and its outbox event to PostgreSQL in a single transaction.\nThe event is then picked up by Debezium → Kafka → Indexer → Elasticsearch.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "transactions"
+                ],
+                "summary": "Create a transaction",
+                "parameters": [
+                    {
+                        "description": "Transaction payload",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/docs.CreateTransactionRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Transaction created",
+                        "schema": {
+                            "$ref": "#/definitions/docs.TransactionResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Validation error",
+                        "schema": {
+                            "$ref": "#/definitions/docs.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/docs.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/transactions/search": {
+            "get": {
+                "description": "Full-text and faceted search against Elasticsearch. All query parameters are optional.\nResults are sorted by created_at DESC.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "transactions"
+                ],
+                "summary": "Search transactions",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Full-text query across sender_id, receiver_id, reference_code",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "example": "C1234567890",
+                        "description": "Exact match on sender ID",
+                        "name": "sender_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "example": "M9876543210",
+                        "description": "Exact match on receiver ID",
+                        "name": "receiver_id",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "CASH_IN",
+                            "CASH_OUT",
+                            "DEBIT",
+                            "PAYMENT",
+                            "TRANSFER"
+                        ],
+                        "type": "string",
+                        "description": "Transaction type filter",
+                        "name": "tx_type",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "pending",
+                            "completed",
+                            "failed",
+                            "reversed"
+                        ],
+                        "type": "string",
+                        "description": "Transaction status filter",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "number",
+                        "example": 1000,
+                        "description": "Minimum transaction amount (inclusive)",
+                        "name": "min_amount",
+                        "in": "query"
+                    },
+                    {
+                        "type": "number",
+                        "example": 50000,
+                        "description": "Maximum transaction amount (inclusive)",
+                        "name": "max_amount",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "example": "2026-01-01T00:00:00Z",
+                        "description": "Start of date range (ISO 8601)",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "example": "2026-12-31T23:59:59Z",
+                        "description": "End of date range (ISO 8601)",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Filter by fraud label",
+                        "name": "is_fraud",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "example": 1,
+                        "description": "Page number (1-based, default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "example": 20,
+                        "description": "Results per page (default 20, max 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Search results",
+                        "schema": {
+                            "$ref": "#/definitions/docs.SearchResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid query parameter",
+                        "schema": {
+                            "$ref": "#/definitions/docs.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Elasticsearch error",
+                        "schema": {
+                            "$ref": "#/definitions/docs.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/transactions/{id}": {
+            "get": {
+                "description": "Fetches a single transaction directly from PostgreSQL (source of truth).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "transactions"
+                ],
+                "summary": "Get a transaction by ID",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "example": "550e8400-e29b-41d4-a716-446655440000",
+                        "description": "Transaction UUID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Transaction found",
+                        "schema": {
+                            "$ref": "#/definitions/docs.TransactionResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid UUID",
+                        "schema": {
+                            "$ref": "#/definitions/docs.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Transaction not found",
+                        "schema": {
+                            "$ref": "#/definitions/docs.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/docs.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/health": {
+            "get": {
+                "description": "Checks connectivity to PostgreSQL and Elasticsearch, and monitors the Debezium replication slot WAL lag.\nReturns 200 if all critical checks pass, 503 if any critical check fails.\nReplication slot lag is informational — it does not affect the overall status.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "system"
+                ],
+                "summary": "Health check",
+                "responses": {
+                    "200": {
+                        "description": "All checks passed",
+                        "schema": {
+                            "$ref": "#/definitions/docs.HealthCheckResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "One or more checks failed",
+                        "schema": {
+                            "$ref": "#/definitions/docs.HealthCheckResponse"
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "definitions": {
+        "docs.CreateTransactionRequest": {
+            "description": "Request body to create a new financial transaction.",
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "string",
+                    "example": "9839.64"
+                },
+                "currency": {
+                    "type": "string",
+                    "example": "USD"
+                },
+                "metadata": {
+                    "type": "object"
+                },
+                "receiver_id": {
+                    "type": "string",
+                    "example": "M9876543210"
+                },
+                "sender_id": {
+                    "type": "string",
+                    "example": "C1234567890"
+                },
+                "tx_type": {
+                    "type": "string",
+                    "enum": [
+                        "CASH_IN",
+                        "CASH_OUT",
+                        "DEBIT",
+                        "PAYMENT",
+                        "TRANSFER"
+                    ],
+                    "example": "PAYMENT"
+                }
+            }
+        },
+        "docs.DiffItem": {
+            "description": "A transaction ID found in one store but not the other.",
+            "type": "object",
+            "properties": {
+                "source": {
+                    "type": "string",
+                    "enum": [
+                        "postgres_only",
+                        "es_only"
+                    ],
+                    "example": "postgres_only"
+                },
+                "tx_id": {
+                    "type": "string",
+                    "example": "550e8400-e29b-41d4-a716-446655440000"
+                }
+            }
+        },
+        "docs.ErrorResponse": {
+            "description": "Standard error response returned when a request fails.",
+            "type": "object",
+            "properties": {
+                "error": {
+                    "type": "string",
+                    "example": "invalid transaction id"
+                }
+            }
+        },
+        "docs.HealthCheckResponse": {
+            "description": "Health status of all system components.",
+            "type": "object",
+            "properties": {
+                "checks": {
+                    "type": "object"
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "ok",
+                        "degraded"
+                    ],
+                    "example": "ok"
+                }
+            }
+        },
+        "docs.MetadataResponse": {
+            "type": "object",
+            "properties": {
+                "is_flagged": {
+                    "type": "boolean",
+                    "example": false
+                },
+                "is_fraud": {
+                    "type": "boolean",
+                    "example": false
+                },
+                "new_balance_receiver": {
+                    "type": "number",
+                    "example": 0
+                },
+                "new_balance_sender": {
+                    "type": "number",
+                    "example": 160296.36
+                },
+                "old_balance_receiver": {
+                    "type": "number",
+                    "example": 0
+                },
+                "old_balance_sender": {
+                    "type": "number",
+                    "example": 170136
+                },
+                "step": {
+                    "type": "integer",
+                    "example": 1
+                }
+            }
+        },
+        "docs.ReconciliationDiffsResponse": {
+            "description": "List of differing transaction IDs from the most recent drift_detected run.",
+            "type": "object",
+            "properties": {
+                "diffs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/docs.DiffItem"
+                    }
+                }
+            }
+        },
+        "docs.ReconciliationStatusResponse": {
+            "description": "Result of the most recent reconciliation run.",
+            "type": "object",
+            "properties": {
+                "diff": {
+                    "type": "integer",
+                    "example": 5
+                },
+                "es_count": {
+                    "type": "integer",
+                    "example": 6362615
+                },
+                "last_run_at": {
+                    "type": "string",
+                    "example": "2026-07-01T10:00:00Z"
+                },
+                "next_run_in_secs": {
+                    "type": "integer",
+                    "example": 180
+                },
+                "postgres_count": {
+                    "type": "integer",
+                    "example": 6362620
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "in_sync",
+                        "drift_detected",
+                        "running",
+                        "error",
+                        "no_runs"
+                    ],
+                    "example": "drift_detected"
+                }
+            }
+        },
+        "docs.SearchResponse": {
+            "description": "Paginated list of transactions returned by Elasticsearch.",
+            "type": "object",
+            "properties": {
+                "page": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "page_size": {
+                    "type": "integer",
+                    "example": 20
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/docs.TransactionResponse"
+                    }
+                },
+                "took_ms": {
+                    "type": "integer",
+                    "example": 45
+                },
+                "total": {
+                    "type": "integer",
+                    "example": 6362620
+                }
+            }
+        },
+        "docs.TransactionResponse": {
+            "description": "A financial transaction record stored in PostgreSQL.",
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "type": "string",
+                    "example": "9839.64"
+                },
+                "created_at": {
+                    "type": "string",
+                    "example": "2026-07-01T10:00:00Z"
+                },
+                "currency": {
+                    "type": "string",
+                    "example": "USD"
+                },
+                "id": {
+                    "type": "string",
+                    "example": "550e8400-e29b-41d4-a716-446655440000"
+                },
+                "metadata": {
+                    "$ref": "#/definitions/docs.MetadataResponse"
+                },
+                "receiver_id": {
+                    "type": "string",
+                    "example": "M9876543210"
+                },
+                "reference_code": {
+                    "type": "string",
+                    "example": "TXN-550e8400"
+                },
+                "sender_id": {
+                    "type": "string",
+                    "example": "C1234567890"
+                },
+                "status": {
+                    "type": "string",
+                    "example": "completed"
+                },
+                "tx_type": {
+                    "type": "string",
+                    "example": "PAYMENT"
+                },
+                "updated_at": {
+                    "type": "string",
+                    "example": "2026-07-01T10:00:00Z"
+                }
+            }
+        }
+    },
+    "tags": [
+        {
+            "description": "Create and retrieve financial transactions",
+            "name": "transactions"
+        },
+        {
+            "description": "Monitor sync state between PostgreSQL and Elasticsearch",
+            "name": "reconciliation"
+        },
+        {
+            "description": "Health checks and operational endpoints",
+            "name": "system"
+        }
+    ]
+}

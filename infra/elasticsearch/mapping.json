@@ -1,0 +1,41 @@
+{
+  "settings": {
+    "number_of_shards": 1,
+    "number_of_replicas": 0,
+    "analysis": {
+      "analyzer": {
+        "metadata_text": {
+          "type": "standard"
+        }
+      }
+    }
+  },
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "id":             { "type": "keyword" },
+      "reference_code": { "type": "keyword" },
+      "sender_id":      { "type": "keyword" },
+      "receiver_id":    { "type": "keyword" },
+      "amount":         { "type": "double" },
+      "currency":       { "type": "keyword" },
+      "tx_type":        { "type": "keyword" },
+      "status":         { "type": "keyword" },
+      "metadata": {
+        "type": "object",
+        "properties": {
+          "step":                 { "type": "integer" },
+          "old_balance_sender":   { "type": "double" },
+          "new_balance_sender":   { "type": "double" },
+          "old_balance_receiver": { "type": "double" },
+          "new_balance_receiver": { "type": "double" },
+          "is_fraud":             { "type": "boolean" },
+          "is_flagged":           { "type": "boolean" }
+        }
+      },
+      "created_at":  { "type": "date" },
+      "updated_at":  { "type": "date" },
+      "indexed_at":  { "type": "date" }
+    }
+  }
+}

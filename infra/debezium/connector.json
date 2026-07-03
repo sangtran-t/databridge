@@ -1,0 +1,44 @@
+{
+  "name": "databridge-outbox-connector",
+  "config": {
+    "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+    "tasks.max": "1",
+    "plugin.name": "pgoutput",
+
+    "database.hostname": "postgres",
+    "database.port": "5432",
+    "database.user": "debezium",
+    "database.password": "debezium_secret",
+    "database.dbname": "databridge",
+    "topic.prefix": "databridge",
+
+    "publication.name": "databridge_outbox_pub",
+    "slot.name": "databridge_outbox_slot",
+    "table.include.list": "public.outbox",
+
+    "transforms": "outbox,unwrap",
+
+    "transforms.outbox.type": "io.debezium.transforms.outbox.EventRouter",
+    "transforms.outbox.route.by.field": "aggregate_type",
+    "transforms.outbox.table.field.event.key": "aggregate_id",
+    "transforms.outbox.table.field.event.payload": "payload",
+    "transforms.outbox.expand.json.payload": "true",
+    "transforms.outbox.route.topic.replacement": "databridge.${routedByValue}.events",
+
+    "transforms.unwrap.type": "io.debezium.transforms.ExtractNewRecordState",
+    "transforms.unwrap.drop.tombstones": "false",
+    "transforms.unwrap.delete.handling.mode": "rewrite",
+    "transforms.unwrap.add.fields": "op,ts_ms",
+
+    "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "key.converter.schemas.enable": "false",
+    "value.converter.schemas.enable": "false",
+
+    "heartbeat.interval.ms": "10000",
+    "slot.max.retries": "5",
+    "slot.retry.delay.ms": "10000",
+
+    "snapshot.mode": "initial"
+  }
+}
